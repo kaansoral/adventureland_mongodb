@@ -35,6 +35,7 @@ struct AppState {
     compatibility_mode: AtomicBool,
     compatibility_committed: AtomicBool,
     startup_finished: AtomicBool,
+    close_main_after_creation: AtomicBool,
     steam_client: Arc<Mutex<Option<steamworks::Client>>>,
     steam_ticket: Arc<Mutex<String>>,
     steam_error: Arc<Mutex<String>>,
@@ -82,6 +83,11 @@ fn startup_page_finished(url: &tauri::Url, compatibility: bool, committed: bool)
     // A canceled direct load may finish after the player chose Cloudflare.
     // WebView2 may report that cancellation using the new URL, before its content starts.
     !compatibility || (committed && url.scheme() == "https" && url.host_str() == Some("cloudflare.adventure.land"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_windows_loader_url(url: &tauri::Url) -> bool {
+    url.as_str() == "http://tauri.localhost/loader.html"
 }
 
 fn reload_game_window(
@@ -233,12 +239,26 @@ fn init_steam(
 mod tests {
     use super::{
         character_window_url, game_url, is_external_url, is_game_url, is_steam_checkout_url,
-        session_url, startup_page_finished,
-        BUILD, PLATFORM, STEAM_APP_ID, STEAM_IDENTITY,
+        is_windows_loader_url, session_url, startup_page_finished, BASE_URL, BUILD,
+        COMPATIBILITY_BASE_URL, PLATFORM, STEAM_APP_ID, STEAM_IDENTITY,
     };
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn windows_loader_accepts_its_bundled_page_and_rejects_dropped_destinations() {
+        assert!(is_windows_loader_url(&"http://tauri.localhost/loader.html".parse().unwrap()));
+        for value in [
+            "file:///C:/Downloads/notes.html",
+            "https://example.com/loader.html",
+            "http://tauri.localhost/other.html",
+            BASE_URL,
+            COMPATIBILITY_BASE_URL,
+        ] {
+            assert!(!is_windows_loader_url(&value.parse().unwrap()), "accepted {value}");
+        }
+    }
 
     #[test]
     fn accepts_only_adventure_land_https_urls() {
@@ -691,6 +711,7 @@ pub fn run() {
         compatibility_mode: AtomicBool::new(false),
         compatibility_committed: AtomicBool::new(false),
         startup_finished: AtomicBool::new(false),
+        close_main_after_creation: AtomicBool::new(false),
         steam_client: steam_client.clone(),
         steam_ticket: steam_ticket.clone(),
         steam_error: steam_error.clone(),
@@ -699,6 +720,22 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(state)
+        .on_window_event(|window, event| {
+            if window.label() == "loader" && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                let state = window.state::<AppState>();
+                // The successful handoff claims startup before it closes the loader.
+                if !state.startup_finished.swap(true, Ordering::Relaxed) {
+                    if let Some(main) = window.get_webview_window("main") {
+                        if let Err(error) = main.destroy() {
+                            eprintln!("[Tauri] Could not close the canceled game window: {error}");
+                        }
+                    } else {
+                        // WebView2 can pump window messages while it creates the controller.
+                        state.close_main_after_creation.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -719,7 +756,7 @@ pub fn run() {
                 init_steam(steam_client, steam_ticket, steam_error, steam_purchases, language);
             });
 
-            let _loader = WebviewWindowBuilder::new(app, "loader", tauri::WebviewUrl::App("loader.html".into()))
+            let loader = WebviewWindowBuilder::new(app, "loader", tauri::WebviewUrl::App("loader.html".into()))
                 .title("Adventure Land")
                 .inner_size(WIN_WIDTH, WIN_HEIGHT)
                 .visible(false)
@@ -728,8 +765,12 @@ pub fn run() {
                     if payload.event() == tauri::webview::PageLoadEvent::Finished {
                         let _ = window.show();
                     }
-                })
-                .build()?;
+                });
+            // Wry 0.55 can retain Windows file-drop targets after a window closes.
+            // A link or file dropped into WebView2 must leave the bundled loader on screen.
+            #[cfg(target_os = "windows")]
+            let loader = loader.disable_drag_drop_handler().on_navigation(is_windows_loader_url);
+            let _loader = loader.build()?;
 
             // Linux windows share this WebContext. Configure it before the game
             // loads so CODE can import HTTP scripts, including from LAN servers.
@@ -786,6 +827,10 @@ pub fn run() {
                 }
             })
             .build()?;
+
+            if app.state::<AppState>().close_main_after_creation.load(Ordering::Relaxed) {
+                main.destroy()?;
+            }
 
             // A second blocking GTK dialog loop can deadlock WebKitGTK on
             // Linux. Let the window manager close the client normally there.
