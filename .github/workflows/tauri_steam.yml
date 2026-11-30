@@ -60,6 +60,20 @@ jobs:
           Copy-Item "tauri/src-tauri/binaries/steam_api64.dll" "tauri/dist/windows/steam_api64.dll"
           tar -czf tauri/dist/adventure-land-windows-x86_64.tar.gz -C tauri/dist/windows .
 
+      - name: Verify Windows depot runtime dependencies
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for binary in "tauri/dist/windows/Adventure Land.exe" "tauri/dist/windows/steam_api64.dll"; do
+            imports=$(llvm-readobj --coff-imports "$binary")
+            grep -Eq '^Format: COFF-x86-64[[:space:]]*$' <<< "$imports"
+            if grep -Ei '^[[:space:]]*Name: (vcruntime|msvcp|msvcr|concrt|vcomp)[0-9][[:alnum:]_]*\.dll[[:space:]]*$' <<< "$imports"; then
+              echo "::error::$binary requires a separately installed Visual C++ runtime."
+              exit 1
+            fi
+          done
+
       - name: Build self-contained Linux bundle
         if: matrix.platform == 'linux'
         working-directory: tauri

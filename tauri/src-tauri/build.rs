@@ -1,4 +1,9 @@
 fn main() {
+    // tauri-build 2.6.3 needs this explicitly when newer CLIs build the Steam executable.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        std::env::set_var("STATIC_VCRUNTIME", "true");
+    }
+
     const COMMANDS: &[&str] = &[
         "get_steam_auth",
         "refresh_steam_auth",
