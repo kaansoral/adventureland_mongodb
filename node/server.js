@@ -1409,9 +1409,9 @@ function calculate_player_stats(player) {
 	player.range = class_def.range;
 	player.max_hp = class_def.hp;
 	player.max_mp = class_def.mp;
-	["stealth"].forEach(function (prop) {
-		player[prop] = false;
-	});
+	player.stealth = false;
+	player.supercomputer = false;
+	player.tracker = false;
 	[
 		"a_mp_cost",
 		"a_attack",
