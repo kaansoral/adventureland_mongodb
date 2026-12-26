@@ -823,7 +823,7 @@ var drops = {
 			[0.01, "wbookhs"],
 		],
 		grinch: [
-			[1 / 250, "ringhs"],
+			[1 / 100, "ringhs"],
 			[10, "wbookhs"],
 			[5, "wbookhs"],
 			[3, "wbookhs"],
