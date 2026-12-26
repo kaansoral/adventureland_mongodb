@@ -3856,29 +3856,7 @@ function npc_right_click(event) {
 		render_pet_shrine();
 	}
 	if (this.role == "monstertokens") {
-		render_token_exchange("monstertoken");
-		if (!character.s.monsterhunt)
-			$("#merchant-item").html(
-				render_interaction(
-					{
-						auto: true,
-						skin: "daisy",
-						message: phrase.html(gameplay == "hardcore" ? "npc.monsterhunt.offer_hardcore" : "npc.monsterhunt.offer"),
-						button: phrase.html("npc.monsterhunt.accept"),
-						onclick: function () {
-							push_deferred("monsterhunt");
-							socket.emit("monsterhunt");
-						},
-					},
-					"return_html",
-				),
-			);
-		else if (character.s.monsterhunt.c) $("#merchant-item").html(render_interaction({ auto: true, skin: "daisy", message: phrase.html("npc.monsterhunt.in_progress") }, "return_html"));
-		else {
-			push_deferred("monsterhunt");
-			socket.emit("monsterhunt");
-			$("#merchant-item").html(render_interaction({ auto: true, skin: "daisy", message: phrase.html("npc.monsterhunt.complete") }, "return_html"));
-		}
+		render_monsterhunter();
 	}
 	if (this.role == "announcer") {
 		render_interaction({ auto: true, skin: "lionsuit", message: phrase.html("npc.events.coming_soon") });
