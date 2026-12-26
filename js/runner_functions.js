@@ -1585,7 +1585,7 @@ function loot(id_or_arg) {
 	// loot(id) loots a specific chest
 	// loot(true) allows code characters to make their commanders' loot instead, extremely useful [14/01/18]
 	// after recent looting changes, loot(true) isn't too useful any more [08/12/19]
-	if (id_or_arg && id_or_arg !== true) return parent.parent.open_chest(id_or_arg);
+	if (id_or_arg && id_or_arg !== true) return parent.open_chest(id_or_arg);
 	var looted = 0,
 		last = null;
 	if (safeties && mssince(last_loot) < min(300, character.ping * 3)) return resolving_promise({ success: false, reason: "safety" });
