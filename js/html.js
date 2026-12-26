@@ -2787,6 +2787,38 @@ function render_token_exchange(token) {
 	}
 }
 
+function render_monsterhunter() {
+	if (no_graphics || no_html || !character) return;
+	render_token_exchange("monstertoken");
+	const show_daisy = (message_key, extra = {}) => {
+		const html = render_interaction({ auto: true, skin: "daisy", message: phrase.html(message_key), ...extra }, "return_html");
+		$("#merchant-item").html(html);
+	};
+	const hunt = character.s.monsterhunt;
+	if (!hunt) {
+		show_daisy(gameplay === "hardcore" ? "npc.monsterhunt.offer_hardcore" : "npc.monsterhunt.offer", {
+			button: phrase.html("npc.monsterhunt.accept"),
+			onclick: () => {
+				push_deferred("monsterhunt").catch(() => {});
+				socket.emit("monsterhunt");
+			},
+		});
+		return;
+	}
+	if (hunt.c) {
+		show_daisy("npc.monsterhunt.in_progress");
+		return;
+	}
+	// Wait for server confirmation so failed turn-ins (such as cant_in_bank) do not display completion.
+	push_deferred("monsterhunt").then(
+		(result) => {
+			if (result?.completed) show_daisy("npc.monsterhunt.complete");
+		},
+		() => {},
+	);
+	socket.emit("monsterhunt");
+}
+
 function monster_x(name) {
 	show_snippet('smart_move("' + name + '")');
 }
@@ -3397,7 +3429,10 @@ function render_computer($element, type = "computer", slot = 0) {
 		row("render_merchant(G.npcs.premium,false)", "interface.computer.premium"),
 	);
 	if (is_supercomputer) {
-		rows.push(row('socket.emit("interaction",{type:"cavalry"}); $(this).parent().remove()', "interface.cavalry.call"));
+		rows.push(
+			row("render_monsterhunter()", "achievement.monsterhunter.name"),
+			row('socket.emit("interaction",{type:"cavalry"}); $(this).parent().remove()', "interface.cavalry.call"),
+		);
 	}
 	$element.html(rows.join(""));
 }
