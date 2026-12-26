@@ -5552,7 +5552,10 @@ function init_socket_io(socket_server, server_index) {
 			if (!player) {
 				return;
 			}
-			if (simple_distance(G.maps.main.ref.monsterhunter, player, true) > B.sell_dist) {
+			if (player.user) {
+				return fail_response("cant_in_bank");
+			}
+			if (!player.supercomputer && simple_distance(G.maps.main.ref.monsterhunter, player, true) > B.sell_dist) {
 				return fail_response("distance");
 			}
 			var hunted = [];
