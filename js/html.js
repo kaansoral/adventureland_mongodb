@@ -3375,92 +3375,31 @@ function render_tracker() {
 }
 
 function render_computer($element, type = "computer", slot = 0) {
-	var html = "";
-	html += '<div style="color: #32A3B0">' + phrase.html("interface.computer.connected") + "</div>";
-	html +=
-		"<div onclick='socket.emit(\"trade_history\",{})' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.trade_history") +
-		"</div>";
-	html +=
-		"<div onclick='toggle_merchant(\"" +
-		slot +
-		"\")' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.toggle_stand") +
-		"</div>";
-	if (type == "supercomputer") {
-		html +=
-			"<div onclick=\"socket.emit('tracker')\" class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-			"&gt;" +
-			"</span>" +
-			" " +
-			phrase.html("interface.computer.tracker") +
-			"</div>";
+	const is_supercomputer = type === "supercomputer";
+	const row = (onclick, label_key) =>
+		`<div onclick='${onclick}' class='clickable' style='color: #E4E4E4; text-transform: uppercase'><span style='color: #BA61A4'>&gt;</span> ${phrase.html(label_key)}</div>`;
+	const rows = [
+		`<div style="color: #32A3B0">${phrase.html("interface.computer.connected")}</div>`,
+		row('socket.emit("trade_history",{})', "interface.computer.trade_history"),
+		row(`toggle_merchant("${slot}")`, "interface.computer.toggle_stand"),
+	];
+	if (is_supercomputer) rows.push(row('socket.emit("tracker")', "interface.computer.tracker"));
+	rows.push(
+		row("render_upgrade_shrine()", "interface.computer.upgrade"),
+		row("render_compound_shrine()", "interface.computer.compound"),
+		row("render_exchange_shrine()", "interface.computer.exchange"),
+		row('render_interaction({auto:true,dialog:"locksmith",skin:"asoldier"});', "interface.computer.locksmith"),
+		row("render_titlekeeper()", "directory.guide.item-titles.title"),
+		row('render_interaction("crafting");', "interface.computer.crafting"),
+		row("render_merchant(G.npcs.pots)", "interface.computer.potions"),
+		row("render_merchant(G.npcs.scrolls)", "interface.computer.scrolls"),
+		row("render_merchant(G.npcs.basics)", "interface.computer.basics"),
+		row("render_merchant(G.npcs.premium,false)", "interface.computer.premium"),
+	);
+	if (is_supercomputer) {
+		rows.push(row('socket.emit("interaction",{type:"cavalry"}); $(this).parent().remove()', "interface.cavalry.call"));
 	}
-
-	html +=
-		"<div onclick='render_upgrade_shrine()' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" + "&gt;" + "</span>" + " " + phrase.html("interface.computer.upgrade") + "</div>"; // style='color: #C3C3C3' style='color: #D6D6D6'
-	html +=
-		"<div onclick='render_compound_shrine()' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" + "&gt;" + "</span>" + " " + phrase.html("interface.computer.compound") + "</div>";
-	html +=
-		"<div onclick='render_exchange_shrine()' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" + "&gt;" + "</span>" + " " + phrase.html("interface.computer.exchange") + "</div>";
-	html +=
-		"<div onclick='render_interaction({auto:true,dialog:\"locksmith\",skin:\"asoldier\"});' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.locksmith") +
-		"</div>";
-	html += "<div onclick='render_titlekeeper()' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>&gt;</span> " + phrase.html("directory.guide.item-titles.title") + "</div>";
-	html +=
-		"<div onclick='render_interaction(\"crafting\");' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.crafting") +
-		"</div>";
-	html +=
-		"<div onclick='render_merchant(G.npcs.pots)' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.potions") +
-		"</div>";
-	html +=
-		"<div onclick='render_merchant(G.npcs.scrolls)' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.scrolls") +
-		"</div>";
-	html +=
-		"<div onclick='render_merchant(G.npcs.basics)' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.basics") +
-		"</div>";
-
-	html +=
-		"<div onclick='render_merchant(G.npcs.premium,false)' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>" +
-		"&gt;" +
-		"</span>" +
-		" " +
-		phrase.html("interface.computer.premium") +
-		"</div>";
-
-	if (type == "supercomputer")
-		html +=
-			"<div onclick='socket.emit(\"interaction\",{type:\"cavalry\"}); $(this).parent().remove()' class='clickable' style='color: #E4E4E4'><span style='color: #BA61A4'>&gt;</span> " +
-			phrase.html("interface.cavalry.call") +
-			"</div>";
-
-	$element.html(html);
+	$element.html(rows.join(""));
 }
 
 function render_skill(selector, skill_name, args) {
