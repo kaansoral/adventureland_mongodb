@@ -1581,23 +1581,24 @@ function use_hp_or_mp() {
 	return use_skill(skill);
 }
 
+/**
+ * Loots a specific chest by ID, or up to two eligible visible chests.
+ * Pass `true` from a `[CODE]`-mode character to have its commander open those chests instead (legacy behavior).
+ * @param {string | boolean} [id_or_arg] - Chest ID to open, or `true` to loot through the commander window.
+ * @returns {Promise} Promise for the last chest open request, or a resolved result when skipped by safeties or when nothing is available.
+ */
 function loot(id_or_arg) {
-	// loot(id) loots a specific chest
-	// loot(true) allows code characters to make their commanders' loot instead, extremely useful [14/01/18]
-	// after recent looting changes, loot(true) isn't too useful any more [08/12/19]
 	if (id_or_arg && id_or_arg !== true) return parent.open_chest(id_or_arg);
-	var looted = 0,
-		last = null;
-	if (safeties && mssince(last_loot) < min(300, character.ping * 3)) return resolving_promise({ success: false, reason: "safety" });
+	if (safeties && mssince(last_loot) < Math.min(300, character.ping * 3)) return resolving_promise({ success: false, reason: "safety" });
 	last_loot = new Date();
-	for (var id in parent.chests) {
-		var chest = parent.chests[id];
+	let looted = 0;
+	let last = null;
+	for (const [id, chest] of Object.entries(parent.chests || {})) {
 		if (safeties && (chest.items > character.esize || (chest.last_loot && mssince(chest.last_loot) < 1600))) continue;
 		chest.last_loot = last_loot;
-		if (id_or_arg === true) last = parent.parent.open_chest(id);
-		else last = parent.open_chest(id);
+		last = id_or_arg === true ? parent.parent.open_chest(id) : parent.open_chest(id);
 		looted++;
-		if (looted == 2) break;
+		if (looted === 2) break;
 	}
 	if (!last) return resolving_promise({ reason: "nothing_to_loot" });
 	return last;
