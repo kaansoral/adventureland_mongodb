@@ -7676,6 +7676,9 @@ function on_resize() {
 	$("#pagewrapped").css("margin-top", Math.floor((viewport_height() - $("#pagewrapped").outerHeight()) / 2) + "px");
 	reposition_ui();
 	position_modals();
+	// npc_obstruction_hint.js is not loaded on every page that loads game.js
+	window.invalidate_npc_obstruction_hint_layout?.();
+	lastNpcHintCheckAt = 0;
 	force_draw_on = future_s(1);
 }
 function resize() {
@@ -7692,6 +7695,10 @@ function pause() {
 		$("#pausedui").show();
 	}
 }
+
+// Re-check blocked NPCs roughly 6-7 times per second instead of every rendered frame
+const NPC_HINT_CHECK_INTERVAL_MS = 150;
+let lastNpcHintCheckAt = 0;
 
 function draw(arg1, manual_draw) {
 	// for(var i=0;i<20000000;i++) { var j=12; j*=Math.random()+i; }
@@ -7808,7 +7815,13 @@ function draw(arg1, manual_draw) {
 
 	if (force_draw_on || (!manual_draw && !is_hidden() && !paused)) {
 		renderer.render(stage);
-		if (typeof update_npc_obstruction_hint == "function") update_npc_obstruction_hint();
+		if (window.update_npc_obstruction_hint) {
+			const now = Date.now();
+			if (force_draw_on || now - lastNpcHintCheckAt >= NPC_HINT_CHECK_INTERVAL_MS) {
+				lastNpcHintCheckAt = now;
+				window.update_npc_obstruction_hint();
+			}
+		}
 		force_draw_on = false;
 	}
 

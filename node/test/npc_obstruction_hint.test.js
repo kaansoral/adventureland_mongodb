@@ -126,6 +126,7 @@ test("notice coordinates follow page zoom, canvas scaling and canvas offsets", (
 				right: left + width,
 				bottom: top + height,
 			});
+			c.invalidate_npc_obstruction_hint_layout();
 			c.update_npc_obstruction_hint();
 			assert.equal(c.npc_obstruction_hints.length, 1, "reuse the notice when zoom changes");
 			const button = c.npc_obstruction_hints[0],
@@ -217,6 +218,7 @@ test("a notice hides when no free position fits and returns when the obstruction
 	c.update_npc_obstruction_hint();
 	assert.equal(button.style.display, "block");
 	c.renderer.view.getBoundingClientRect = () => ({ left: 0, top: 0, right: 150, bottom: 60, width: 150, height: 60 });
+	c.invalidate_npc_obstruction_hint_layout();
 	c.update_npc_obstruction_hint();
 	assert.equal(button.style.display, "none", "never overflow a canvas smaller than the notice");
 });
@@ -398,4 +400,47 @@ test("headless calls return before touching fake PIXI or DOM", () => {
 	c.npc_hint_bounds(null);
 	c.obstructed_npcs();
 	c.update_npc_obstruction_hint();
+});
+
+test("quiet frames skip measuring the canvas and repeated blocked frames reuse cached sizes", () => {
+	const c = setup();
+	let rectReads = 0,
+		sizeReads = 0;
+	c.renderer.view.getBoundingClientRect = () => {
+		rectReads++;
+		return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 };
+	};
+	c.document.createElement = () => ({
+		style: {},
+		listeners: {},
+		get offsetWidth() {
+			sizeReads++;
+			return 200;
+		},
+		get offsetHeight() {
+			sizeReads++;
+			return 68;
+		},
+		addEventListener(type, fn) {
+			this.listeners[type] = fn;
+		},
+	});
+	c.entities.merchant.visible = false;
+	c.update_npc_obstruction_hint();
+	assert.equal(rectReads, 0, "no blocked NPC means no canvas layout read");
+	assert.equal(sizeReads, 0, "no blocked NPC means no button size reads");
+
+	c.entities.merchant.visible = true;
+	c.update_npc_obstruction_hint();
+	assert.equal(rectReads, 1, "canvas rect is measured once when a hint appears");
+	assert.equal(sizeReads, 2, "button width and height are measured once");
+
+	c.update_npc_obstruction_hint();
+	assert.equal(rectReads, 1, "canvas rect stays cached across repeated updates");
+	assert.equal(sizeReads, 2, "button size stays cached across repeated updates");
+
+	c.invalidate_npc_obstruction_hint_layout();
+	c.update_npc_obstruction_hint();
+	assert.equal(rectReads, 2, "invalidation refreshes canvas rect");
+	assert.equal(sizeReads, 4, "invalidation re-measures button size");
 });
