@@ -10,6 +10,10 @@ function hide_npc_obstruction_hints(startIndex = 0) {
 	}
 }
 
+function has_visible_npc_obstruction_hint() {
+	return npc_obstruction_hints.some((button) => button.style.display !== "none");
+}
+
 function invalidate_npc_obstruction_hint_layout() {
 	cachedCanvasLayout = null;
 	for (const button of npc_obstruction_hints) {
@@ -17,6 +21,11 @@ function invalidate_npc_obstruction_hint_layout() {
 		button._hintWidth = 0;
 		button._hintHeight = 0;
 	}
+}
+
+// Re-measure hint buttons if the custom pixel font finishes loading after a button was shown
+if (typeof document !== "undefined") {
+	document.fonts?.addEventListener?.("loadingdone", invalidate_npc_obstruction_hint_layout);
 }
 
 function get_npc_hint_canvas_layout() {
@@ -250,6 +259,9 @@ function update_npc_obstruction_hint() {
 
 		const needsSize = button._hintMeasuredLabel !== label || !button._hintWidth || !button._hintHeight;
 		if (needsSize) {
+			// Move to top-left before measuring so a button near the right edge does not wrap and save a squished width
+			button.style.left = "0px";
+			button.style.top = "0px";
 			if (button.style.display !== "block") button.style.display = "block";
 			unmeasured.push({ button, label });
 		}

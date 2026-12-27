@@ -7647,9 +7647,11 @@ function launch_game() {
 	socket.emit("loaded", { success: 1, width: screen.width, height: screen.height, scale: scale });
 }
 
+let isResizePending = false;
 let pendingResizeFrame = null;
 function schedule_on_resize() {
-	// Run resize at most once per animation frame while the window is being resized
+	// Let draw() resize before drawing; if draw() is not running, resize on the next frame
+	isResizePending = true;
 	if (pendingResizeFrame !== null) return;
 	if (typeof requestAnimationFrame !== "function") {
 		on_resize();
@@ -7657,11 +7659,12 @@ function schedule_on_resize() {
 	}
 	pendingResizeFrame = requestAnimationFrame(() => {
 		pendingResizeFrame = null;
-		on_resize();
+		if (isResizePending) on_resize();
 	});
 }
 
 function on_resize() {
+	isResizePending = false;
 	if (pendingResizeFrame !== null && typeof cancelAnimationFrame === "function") {
 		cancelAnimationFrame(pendingResizeFrame);
 		pendingResizeFrame = null;
@@ -7703,6 +7706,8 @@ let lastNpcHintCheckAt = 0;
 function draw(arg1, manual_draw) {
 	// for(var i=0;i<20000000;i++) { var j=12; j*=Math.random()+i; }
 	if (manual_stop) return;
+	// Resize before drawing so renderer.resize() does not wipe out a finished frame
+	if (isResizePending) on_resize();
 	// if(character && no_html) console.log("draw for "+character.name);
 	// console.log("DRAW: "+arg1);
 	draws++;
@@ -7817,7 +7822,9 @@ function draw(arg1, manual_draw) {
 		renderer.render(stage);
 		if (window.update_npc_obstruction_hint) {
 			const now = Date.now();
-			if (force_draw_on || now - lastNpcHintCheckAt >= NPC_HINT_CHECK_INTERVAL_MS) {
+			const hasVisibleHint = Boolean(window.has_visible_npc_obstruction_hint?.());
+			// Move visible hint buttons every frame using saved sizes; when none are shown, only check every 150ms
+			if (force_draw_on || hasVisibleHint || now - lastNpcHintCheckAt >= NPC_HINT_CHECK_INTERVAL_MS) {
 				lastNpcHintCheckAt = now;
 				window.update_npc_obstruction_hint();
 			}
