@@ -481,36 +481,47 @@ var rendered_target = {},
 	dialogs_target = null;
 function reset_topleft() {
 	if (no_html) return;
-	var name = "NO TARGET";
-	var otarget = ctarget; // original target
-	ctarget = xtarget || ctarget;
-	if (ctarget && ctarget.dead && (!ctarget.died || ssince(ctarget.died) > 3)) ctarget = null;
-	if (ctarget != rendered_target) {
+
+	// Prefer the inspected target (xtarget) over the combat target (ctarget)
+	let target = xtarget || ctarget || null;
+	// Keep recently killed targets visible for 3 seconds before clearing the panel
+	const isDeadExpired = Boolean(target?.dead && (!target.died || ssince(target.died) > 3));
+	if (isDeadExpired) target = null;
+
+	// Reset cached state and stale dialogs when the displayed target changes
+	const hasTargetChanged = target !== rendered_target;
+	if (hasTargetChanged) {
 		last_target_cid = null;
 		reset_inventory(1);
 	}
-	if (dialogs_target && dialogs_target != ctarget) ($("#topleftcornerdialog").html(""), (dialogs_target = null));
-	if (ctarget && topleft_npc) {
-		if (topleft_npc && inventory) render_inventory();
+	if (dialogs_target && dialogs_target !== target) {
+		$("#topleftcornerdialog").html("");
+		dialogs_target = null;
+	}
+	if (target && topleft_npc) {
+		if (inventory) render_inventory();
 		topleft_npc = false;
 		reset_inventory();
 	}
 
-	if (ctarget && ctarget.type == "monster" && last_target_cid != ctarget.cid) {
-		render_monster(ctarget);
-	} else if (ctarget && ctarget.npc) {
-		if (G.npcs[ctarget.npc].cavalry) {
-			if (last_target_cid != ctarget.cid) render_character(ctarget);
-		} else render_npc(ctarget);
-	} else if (ctarget && ctarget.type == "character" && last_target_cid != ctarget.cid) {
-		render_character(ctarget);
-	} else if (!ctarget && rendered_target != null) {
+	// Render the top-left target panel only when the target or its version (cid) changed
+	const hasCidChanged = target?.cid !== undefined && last_target_cid !== target.cid;
+	if (target?.type === "monster") {
+		if (hasCidChanged) render_monster(target);
+	} else if (target?.npc) {
+		if (G.npcs[target.npc]?.cavalry) {
+			if (hasCidChanged) render_character(target);
+		} else if (hasTargetChanged || hasCidChanged) {
+			// Static NPCs do not have a cid, so skip rebuilding the panel on unchanged frames
+			render_npc(target);
+		}
+	} else if (target?.type === "character") {
+		if (hasCidChanged) render_character(target);
+	} else if (!target && rendered_target !== null) {
 		$("#topleftcornerui").html('<div class="gamebutton">' + phrase.html("game.target.none") + '</div>');
 	}
-	rendered_target = ctarget;
-	last_target_cid = ctarget && ctarget.cid;
-
-	ctarget = otarget;
+	rendered_target = target;
+	last_target_cid = target?.cid ?? null;
 }
 
 // #performance spree [02/10/26]: entity deltas - with entity_delta=1 in the handshake the server sends only the fields that changed
@@ -897,17 +908,18 @@ function adopt_soft_properties(element, data) {
 }
 
 function reposition_ui() {
-	var w1 = $("#topmid").outerWidth(),
-		w2 = $("#bottommid").outerWidth();
-	if (character && !no_html && !cached("rpui", $("html").width(), w1, w2));
-	{
-		// $("#skills").css("right",$("#gamelog").outerWidth());
-		// $(".locui").css("bottom",$("#chatlog").outerHeight()-5);
-		// $("#xpsui").css("bottom",$("#gamelog").outerHeight()-5);
-		// $("#coordsui").css("bottom",$("#gamelog").outerHeight()+$("#xpsui").outerHeight()-10);
-		$("#topmid").css("right", round(($("html").width() - w1) / 2));
-		$("#bottommid").css("right", round(($("html").width() - w2) / 2));
-	}
+	if (!character || no_html) return;
+
+	// Read widths before updating positions so the browser only recalculates layout once
+	const $topMid = $("#topmid");
+	const $bottomMid = $("#bottommid");
+	const pageWidth = $("html").width();
+	const topMidWidth = $topMid.outerWidth();
+	const bottomMidWidth = $bottomMid.outerWidth();
+	if (cached("rpui", pageWidth, topMidWidth, bottomMidWidth)) return;
+
+	$topMid.css("right", round((pageWidth - topMidWidth) / 2));
+	$bottomMid.css("right", round((pageWidth - bottomMidWidth) / 2));
 }
 
 function tutorial_npc(npc) {
@@ -7635,7 +7647,28 @@ function launch_game() {
 	socket.emit("loaded", { success: 1, width: screen.width, height: screen.height, scale: scale });
 }
 
+let isResizePending = false;
+let pendingResizeFrame = null;
+function schedule_on_resize() {
+	// Let draw() resize before drawing; if draw() is not running, resize on the next frame
+	isResizePending = true;
+	if (pendingResizeFrame !== null) return;
+	if (typeof requestAnimationFrame !== "function") {
+		on_resize();
+		return;
+	}
+	pendingResizeFrame = requestAnimationFrame(() => {
+		pendingResizeFrame = null;
+		if (isResizePending) on_resize();
+	});
+}
+
 function on_resize() {
+	isResizePending = false;
+	if (pendingResizeFrame !== null && typeof cancelAnimationFrame === "function") {
+		cancelAnimationFrame(pendingResizeFrame);
+		pendingResizeFrame = null;
+	}
 	width = viewport_width();
 	height = viewport_height();
 	if (window.renderer) {
@@ -7646,6 +7679,9 @@ function on_resize() {
 	$("#pagewrapped").css("margin-top", Math.floor((viewport_height() - $("#pagewrapped").outerHeight()) / 2) + "px");
 	reposition_ui();
 	position_modals();
+	// npc_obstruction_hint.js is not loaded on every page that loads game.js
+	window.invalidate_npc_obstruction_hint_layout?.();
+	lastNpcHintCheckAt = 0;
 	force_draw_on = future_s(1);
 }
 function resize() {
@@ -7663,9 +7699,15 @@ function pause() {
 	}
 }
 
+// Re-check blocked NPCs roughly 6-7 times per second instead of every rendered frame
+const NPC_HINT_CHECK_INTERVAL_MS = 150;
+let lastNpcHintCheckAt = 0;
+
 function draw(arg1, manual_draw) {
 	// for(var i=0;i<20000000;i++) { var j=12; j*=Math.random()+i; }
 	if (manual_stop) return;
+	// Resize before drawing so renderer.resize() does not wipe out a finished frame
+	if (isResizePending) on_resize();
 	// if(character && no_html) console.log("draw for "+character.name);
 	// console.log("DRAW: "+arg1);
 	draws++;
@@ -7778,7 +7820,15 @@ function draw(arg1, manual_draw) {
 
 	if (force_draw_on || (!manual_draw && !is_hidden() && !paused)) {
 		renderer.render(stage);
-		if (typeof update_npc_obstruction_hint == "function") update_npc_obstruction_hint();
+		if (window.update_npc_obstruction_hint) {
+			const now = Date.now();
+			const hasVisibleHint = Boolean(window.has_visible_npc_obstruction_hint?.());
+			// Move visible hint buttons every frame using saved sizes; when none are shown, only check every 150ms
+			if (force_draw_on || hasVisibleHint || now - lastNpcHintCheckAt >= NPC_HINT_CHECK_INTERVAL_MS) {
+				lastNpcHintCheckAt = now;
+				window.update_npc_obstruction_hint();
+			}
+		}
 		force_draw_on = false;
 	}
 

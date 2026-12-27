@@ -1,16 +1,103 @@
 var npc_obstruction_hints = [],
 	npc_obstruction_hints_enabled = storage_get("npc_obstruction_hints") != "off";
 
+let cachedCanvasLayout = null;
+
+function hide_npc_obstruction_hints(startIndex = 0) {
+	for (let i = startIndex; i < npc_obstruction_hints.length; i++) {
+		const button = npc_obstruction_hints[i];
+		if (button.style.display !== "none") button.style.display = "none";
+	}
+}
+
+function has_visible_npc_obstruction_hint() {
+	return npc_obstruction_hints.some((button) => button.style.display !== "none");
+}
+
+function invalidate_npc_obstruction_hint_layout() {
+	cachedCanvasLayout = null;
+	for (const button of npc_obstruction_hints) {
+		button._hintMeasuredLabel = null;
+		button._hintWidth = 0;
+		button._hintHeight = 0;
+	}
+}
+
+// Re-measure hint buttons if the custom pixel font finishes loading after a button was shown
+if (typeof document !== "undefined") {
+	document.fonts?.addEventListener?.("loadingdone", invalidate_npc_obstruction_hint_layout);
+}
+
+function get_npc_hint_canvas_layout() {
+	const zoom = 1 + (window.browser_zoom || 0) / 100;
+	const screenWidth = renderer.screen.width;
+	const screenHeight = renderer.screen.height;
+	const hasMatchingCache =
+		cachedCanvasLayout &&
+		cachedCanvasLayout.view === renderer.view &&
+		cachedCanvasLayout.zoom === zoom &&
+		cachedCanvasLayout.screenWidth === screenWidth &&
+		cachedCanvasLayout.screenHeight === screenHeight;
+	if (hasMatchingCache) return cachedCanvasLayout;
+
+	const screen = renderer.view.getBoundingClientRect();
+	// Fixed button positions and offset sizes use layout pixels, before page zoom.
+	cachedCanvasLayout = {
+		view: renderer.view,
+		zoom,
+		screenWidth,
+		screenHeight,
+		canvas: {
+			left: screen.left / zoom,
+			right: screen.right / zoom,
+			top: screen.top / zoom,
+			bottom: screen.bottom / zoom,
+		},
+		scaleX: screen.width / (screenWidth * zoom),
+		scaleY: screen.height / (screenHeight * zoom),
+	};
+	return cachedCanvasLayout;
+}
+
+function create_npc_obstruction_hint_button() {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "gamebutton npc-obstruction-hint";
+	button.style.cssText =
+		"position:fixed;z-index:97;pointer-events:auto;font:24px/24px var(--pixel-font, pixel),monospace;color:white;background:black;border:4px solid gray;padding:6px 10px;white-space:pre-line;cursor:pointer;touch-action:none";
+	// Keep pointer input (including move-with-mouse) out of the game canvas.
+	["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "touchstart", "touchend", "mousemove", "touchmove"].forEach((type) => {
+		button.addEventListener(type, (event) => {
+			event.stopPropagation();
+		});
+	});
+	button.onclick = function (event) {
+		event.preventDefault();
+		event.stopPropagation();
+		const npc = this.npc;
+		if (
+			proximity_guides &&
+			npc_obstruction_hints_enabled &&
+			character &&
+			!character.rip &&
+			this.style.display !== "none" &&
+			Object.keys(entities).some((id) => entities[id] === npc) &&
+			distance(npc, character) < 300
+		)
+			npc.onrclick();
+	};
+	document.body.appendChild(button);
+	npc_obstruction_hints.push(button);
+	return button;
+}
+
 function set_npc_obstruction_hints(enabled, just_ui) {
 	npc_obstruction_hints_enabled = !!enabled;
 	if (!just_ui) storage_set("npc_obstruction_hints", enabled ? "on" : "off");
 	$(".npc-hints-state")
 		.text(enabled ? phrase("services.npc_obstruction_hint.enabled") : phrase("services.npc_obstruction_hint.disabled"))
 		.css("color", enabled ? "green" : "#F54423");
-	if (!enabled)
-		npc_obstruction_hints.forEach(function (button) {
-			button.style.display = "none";
-		});
+	if (!enabled) hide_npc_obstruction_hints();
 }
 
 function npc_hint_bounds(sprite, include_name) {
@@ -123,93 +210,87 @@ function npc_hint_position(canvas, w, h, x, y, obstacles) {
 }
 
 function update_npc_obstruction_hint() {
-	if (no_graphics) return;
-	if (no_html) return;
-	if (!renderer || !renderer.view) return;
-	var screen = renderer.view.getBoundingClientRect(),
-		zoom = 1 + (window.browser_zoom || 0) / 100,
-		// Fixed button positions and offset sizes use layout pixels, before page zoom.
-		canvas = { left: screen.left / zoom, right: screen.right / zoom, top: screen.top / zoom, bottom: screen.bottom / zoom },
-		scale_x = screen.width / (renderer.screen.width * zoom),
-		scale_y = screen.height / (renderer.screen.height * zoom),
-		obstacles = [],
-		placed = [],
-		targets = obstructed_npcs().sort(function (a, b) {
-			return a.bounds.top - b.bounds.top || a.bounds.left - b.bounds.left;
-		});
-	if (targets.length) {
-		Object.keys(entities)
-			.map(function (id) { return entities[id]; })
-			.filter(function (sprite) { return sprite.npc; })
-			.concat(window.map_npcs || [], window.map_doors || [])
-			.forEach(function (sprite) {
-				if (!sprite.parent || !sprite.visible || !sprite.worldAlpha) return;
-				var bounds = npc_hint_bounds(sprite, true);
-				if (!bounds) return;
-				var rect = {
-					left: canvas.left + bounds.left * scale_x,
-					right: canvas.left + bounds.right * scale_x,
-					top: canvas.top + bounds.top * scale_y,
-					bottom: canvas.top + bounds.bottom * scale_y,
-				};
-				if (rect.right + 8 > canvas.left && rect.left - 8 < canvas.right && rect.bottom + 8 > canvas.top && rect.top - 8 < canvas.bottom) obstacles.push(rect);
-			});
+	if (no_graphics || no_html || !renderer?.view) return;
+
+	// Check for blocked NPCs before measuring the page so quiet frames do no layout work
+	const targets = obstructed_npcs();
+	if (!targets.length) {
+		hide_npc_obstruction_hints();
+		return;
 	}
-	targets.forEach(function (target) {
-		var x = canvas.left + ((target.bounds.left + target.bounds.right) / 2) * scale_x,
-			y = canvas.top + target.bounds.top * scale_y;
-		if (x < canvas.left || x > canvas.right || y < canvas.top || y > canvas.bottom) return;
-		var button = npc_obstruction_hints[placed.length];
-		if (!button) {
-			button = document.createElement("button");
-			button.type = "button";
-			button.className = "gamebutton npc-obstruction-hint";
-			button.style.cssText =
-				"position:fixed;z-index:97;pointer-events:auto;font:24px/24px var(--pixel-font, pixel),monospace;color:white;background:black;border:4px solid gray;padding:6px 10px;white-space:pre-line;cursor:pointer;touch-action:none";
-			// Keep pointer input (including move-with-mouse) out of the game canvas.
-			["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "touchstart", "touchend", "mousemove", "touchmove"].forEach(function (type) {
-				button.addEventListener(type, function (event) {
-					event.stopPropagation();
-				});
-			});
-			button.onclick = function (event) {
-				event.preventDefault();
-				event.stopPropagation();
-				var npc = this.npc;
-				if (
-					proximity_guides &&
-					npc_obstruction_hints_enabled &&
-					character &&
-					!character.rip &&
-					this.style.display != "none" &&
-					Object.keys(entities).some(function (id) {
-						return entities[id] === npc;
-					}) &&
-					distance(npc, character) < 300
-				)
-					npc.onrclick();
+	targets.sort((a, b) => a.bounds.top - b.bounds.top || a.bounds.left - b.bounds.left);
+
+	// Collect on-screen NPCs and doors that buttons must avoid covering
+	const layout = get_npc_hint_canvas_layout();
+	const canvas = layout.canvas;
+	const scaleX = layout.scaleX;
+	const scaleY = layout.scaleY;
+	const obstacles = [];
+	Object.keys(entities)
+		.map((id) => entities[id])
+		.filter((sprite) => sprite.npc)
+		.concat(window.map_npcs || [], window.map_doors || [])
+		.forEach((sprite) => {
+			if (!sprite.parent || !sprite.visible || !sprite.worldAlpha) return;
+			const bounds = npc_hint_bounds(sprite, true);
+			if (!bounds) return;
+			const rect = {
+				left: canvas.left + bounds.left * scaleX,
+				right: canvas.left + bounds.right * scaleX,
+				top: canvas.top + bounds.top * scaleY,
+				bottom: canvas.top + bounds.bottom * scaleY,
 			};
-			document.body.appendChild(button);
-			npc_obstruction_hints.push(button);
-		}
+			if (rect.right + 8 > canvas.left && rect.left - 8 < canvas.right && rect.bottom + 8 > canvas.top && rect.top - 8 < canvas.bottom) obstacles.push(rect);
+		});
+
+	// Prepare buttons and update changed labels before reading any button sizes
+	const candidates = [];
+	const unmeasured = [];
+	for (const target of targets) {
+		const x = canvas.left + ((target.bounds.left + target.bounds.right) / 2) * scaleX;
+		const y = canvas.top + target.bounds.top * scaleY;
+		if (x < canvas.left || x > canvas.right || y < canvas.top || y > canvas.bottom) continue;
+
+		const button = npc_obstruction_hints[candidates.length] || create_npc_obstruction_hint_button();
 		button.npc = target.npc;
-		var definition = G.npcs[target.npc.npc] || {},
-			label = phrase("services.npc_obstruction_hint.open-npc", { npc: definition.name || target.npc.name || phrase("services.npc_obstruction_hint.npc") });
-		if (button.textContent != label) button.textContent = label;
-		button.style.display = "block";
-		var w = button.offsetWidth,
-			h = button.offsetHeight,
-			position = npc_hint_position(canvas, w, h, x, y, obstacles.concat(placed));
-		// Do not cover an interaction or leave the canvas when there is no free space.
-		if (!position) {
-			button.style.display = "none";
-			return;
+		const definition = G.npcs[target.npc.npc] || {};
+		const label = phrase("services.npc_obstruction_hint.open-npc", { npc: definition.name || target.npc.name || phrase("services.npc_obstruction_hint.npc") });
+		if (button.textContent !== label) button.textContent = label;
+
+		const needsSize = button._hintMeasuredLabel !== label || !button._hintWidth || !button._hintHeight;
+		if (needsSize) {
+			// Move to top-left before measuring so a button near the right edge does not wrap and save a squished width
+			button.style.left = "0px";
+			button.style.top = "0px";
+			if (button.style.display !== "block") button.style.display = "block";
+			unmeasured.push({ button, label });
 		}
-		button.style.left = position.left + "px";
-		button.style.top = position.top + "px";
+		candidates.push({ button, x, y });
+	}
+
+	// Measure any new or relabeled buttons together in one pass
+	for (const entry of unmeasured) {
+		entry.button._hintWidth = entry.button.offsetWidth;
+		entry.button._hintHeight = entry.button.offsetHeight;
+		entry.button._hintMeasuredLabel = entry.label;
+	}
+
+	// Position each button using cached sizes, or hide it when no free space fits
+	const placed = [];
+	for (const candidate of candidates) {
+		const { button, x, y } = candidate;
+		const position = npc_hint_position(canvas, button._hintWidth, button._hintHeight, x, y, obstacles.concat(placed));
+		if (!position) {
+			// Do not cover an interaction or leave the canvas when there is no free space.
+			if (button.style.display !== "none") button.style.display = "none";
+			continue;
+		}
+		const leftPx = position.left + "px";
+		const topPx = position.top + "px";
+		if (button.style.display !== "block") button.style.display = "block";
+		if (button.style.left !== leftPx) button.style.left = leftPx;
+		if (button.style.top !== topPx) button.style.top = topPx;
 		placed.push(position);
-	});
-	npc_obstruction_hints.slice(placed.length).forEach(function (button) {
-		button.style.display = "none";
-	});
+	}
+	hide_npc_obstruction_hints(candidates.length);
 }
