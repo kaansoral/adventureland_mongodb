@@ -481,36 +481,47 @@ var rendered_target = {},
 	dialogs_target = null;
 function reset_topleft() {
 	if (no_html) return;
-	var name = "NO TARGET";
-	var otarget = ctarget; // original target
-	ctarget = xtarget || ctarget;
-	if (ctarget && ctarget.dead && (!ctarget.died || ssince(ctarget.died) > 3)) ctarget = null;
-	if (ctarget != rendered_target) {
+
+	// Prefer the inspected target (xtarget) over the combat target (ctarget)
+	let target = xtarget || ctarget || null;
+	// Keep recently killed targets visible for 3 seconds before clearing the panel
+	const isDeadExpired = Boolean(target?.dead && (!target.died || ssince(target.died) > 3));
+	if (isDeadExpired) target = null;
+
+	// Reset cached state and stale dialogs when the displayed target changes
+	const hasTargetChanged = target !== rendered_target;
+	if (hasTargetChanged) {
 		last_target_cid = null;
 		reset_inventory(1);
 	}
-	if (dialogs_target && dialogs_target != ctarget) ($("#topleftcornerdialog").html(""), (dialogs_target = null));
-	if (ctarget && topleft_npc) {
-		if (topleft_npc && inventory) render_inventory();
+	if (dialogs_target && dialogs_target !== target) {
+		$("#topleftcornerdialog").html("");
+		dialogs_target = null;
+	}
+	if (target && topleft_npc) {
+		if (inventory) render_inventory();
 		topleft_npc = false;
 		reset_inventory();
 	}
 
-	if (ctarget && ctarget.type == "monster" && last_target_cid != ctarget.cid) {
-		render_monster(ctarget);
-	} else if (ctarget && ctarget.npc) {
-		if (G.npcs[ctarget.npc].cavalry) {
-			if (last_target_cid != ctarget.cid) render_character(ctarget);
-		} else render_npc(ctarget);
-	} else if (ctarget && ctarget.type == "character" && last_target_cid != ctarget.cid) {
-		render_character(ctarget);
-	} else if (!ctarget && rendered_target != null) {
+	// Render the top-left target panel only when the target or its version (cid) changed
+	const hasCidChanged = target?.cid !== undefined && last_target_cid !== target.cid;
+	if (target?.type === "monster") {
+		if (hasCidChanged) render_monster(target);
+	} else if (target?.npc) {
+		if (G.npcs[target.npc]?.cavalry) {
+			if (hasCidChanged) render_character(target);
+		} else if (hasTargetChanged || hasCidChanged) {
+			// Static NPCs do not have a cid, so skip rebuilding the panel on unchanged frames
+			render_npc(target);
+		}
+	} else if (target?.type === "character") {
+		if (hasCidChanged) render_character(target);
+	} else if (!target && rendered_target !== null) {
 		$("#topleftcornerui").html('<div class="gamebutton">' + phrase.html("game.target.none") + '</div>');
 	}
-	rendered_target = ctarget;
-	last_target_cid = ctarget && ctarget.cid;
-
-	ctarget = otarget;
+	rendered_target = target;
+	last_target_cid = target?.cid ?? null;
 }
 
 // #performance spree [02/10/26]: entity deltas - with entity_delta=1 in the handshake the server sends only the fields that changed
