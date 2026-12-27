@@ -321,7 +321,7 @@
 				drag_logic();
 				init_interface();
 				if(window.SteamNews) SteamNews.init();
-				window.onresize=on_resize;
+				window.onresize = schedule_on_resize;
 				on_resize();
 				code_logic();
 				setTimeout(payment_logic,1200);

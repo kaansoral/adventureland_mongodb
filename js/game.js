@@ -908,17 +908,18 @@ function adopt_soft_properties(element, data) {
 }
 
 function reposition_ui() {
-	var w1 = $("#topmid").outerWidth(),
-		w2 = $("#bottommid").outerWidth();
-	if (character && !no_html && !cached("rpui", $("html").width(), w1, w2));
-	{
-		// $("#skills").css("right",$("#gamelog").outerWidth());
-		// $(".locui").css("bottom",$("#chatlog").outerHeight()-5);
-		// $("#xpsui").css("bottom",$("#gamelog").outerHeight()-5);
-		// $("#coordsui").css("bottom",$("#gamelog").outerHeight()+$("#xpsui").outerHeight()-10);
-		$("#topmid").css("right", round(($("html").width() - w1) / 2));
-		$("#bottommid").css("right", round(($("html").width() - w2) / 2));
-	}
+	if (!character || no_html) return;
+
+	// Read widths before updating positions so the browser only recalculates layout once
+	const $topMid = $("#topmid");
+	const $bottomMid = $("#bottommid");
+	const pageWidth = $("html").width();
+	const topMidWidth = $topMid.outerWidth();
+	const bottomMidWidth = $bottomMid.outerWidth();
+	if (cached("rpui", pageWidth, topMidWidth, bottomMidWidth)) return;
+
+	$topMid.css("right", round((pageWidth - topMidWidth) / 2));
+	$bottomMid.css("right", round((pageWidth - bottomMidWidth) / 2));
 }
 
 function tutorial_npc(npc) {
@@ -7646,7 +7647,25 @@ function launch_game() {
 	socket.emit("loaded", { success: 1, width: screen.width, height: screen.height, scale: scale });
 }
 
+let pendingResizeFrame = null;
+function schedule_on_resize() {
+	// Run resize at most once per animation frame while the window is being resized
+	if (pendingResizeFrame !== null) return;
+	if (typeof requestAnimationFrame !== "function") {
+		on_resize();
+		return;
+	}
+	pendingResizeFrame = requestAnimationFrame(() => {
+		pendingResizeFrame = null;
+		on_resize();
+	});
+}
+
 function on_resize() {
+	if (pendingResizeFrame !== null && typeof cancelAnimationFrame === "function") {
+		cancelAnimationFrame(pendingResizeFrame);
+		pendingResizeFrame = null;
+	}
 	width = viewport_width();
 	height = viewport_height();
 	if (window.renderer) {
