@@ -1486,6 +1486,9 @@ function the_game(demo) {
 			var lightingSprite = new PIXI.Sprite(lighting.getRenderTexture());
 			lightingSprite.blendMode = PIXI.BLEND_MODES.MULTIPLY;
 			lightingSprite.parentGroup = lightingSprite.displayGroup = fog_layer;
+			lightingSprite.layerableChildren = false;
+			lightingSprite.interactiveChildren = false;
+			window.lighting_sprite = lightingSprite;
 
 			stage.addChild(lightingSprite);
 		}
@@ -7029,6 +7032,7 @@ function create_map() {
 	map_lights = [];
 	map_groups = [];
 	reset_map_group_cull_cache();
+	last_llevel = null;
 	map_tiles = [];
 	map_entities = [];
 	map_animations = {};

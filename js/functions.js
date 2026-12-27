@@ -6552,47 +6552,47 @@ async function api_call_l(method, args, r_args) {
 	return result;
 }
 
-var last_llevel = -1;
+var last_llevel = null;
 function light_logic() {
-	if (!mode.ltbl || no_graphics) return;
+	if (!mode.ltbl || no_graphics || !window.lighting) return;
 
-	var c = new Date(),
-		h = c.getUTCHours(),
-		m = c.getUTCMinutes();
+	const c = new Date();
+	let h = c.getUTCHours();
+	const m = c.getUTCMinutes();
 	if (S.schedule && S.schedule.time_offset) h = (24 + S.schedule.time_offset + h) % 24;
 
-	var llevel = 1,
-		bonus = 0;
-	var levels = [0, 0, 0, 0, 0, 0.2, 0.6, 0.9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.9, 0.4, 0, 0, 0, 0];
+	const mapDef = G.maps[current_map];
+	const lightLevels = [0, 0, 0, 0, 0, 0.2, 0.6, 0.9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.9, 0.4, 0, 0, 0, 0];
+	let llevel = (lightLevels[h] * (60 - m) + lightLevels[h + 1] * m) / 60;
+	const bonus = llevel / 5;
 
-	llevel = (levels[h] * (60 - m) + levels[h + 1] * m) / 60;
-	bonus = llevel / 5;
+	if (!mapDef.outside && mapDef.lux) llevel = mapDef.lux + bonus;
+	if (mapDef.outside && mapDef.lux) llevel = Math.min(llevel, mapDef.lux);
+	llevel = Math.max(0, Math.min(llevel, 1));
 
-	if (!G.maps[current_map].outside && G.maps[current_map].lux) llevel = G.maps[current_map].lux + bonus;
-	if (G.maps[current_map].outside && G.maps[current_map].lux) llevel = min(llevel, G.maps[current_map].lux);
+	let alpha = 1;
+	const middayAlphas = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.8, 0.7, 0.8, 0.9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+	if (mapDef.outside && !mapDef.lux) alpha = (middayAlphas[h] * (60 - m) + middayAlphas[h + 1] * m) / 60;
 
-	llevel = max(0, min(llevel, 1));
+	const lightingKey = `${current_map}|${llevel}|${alpha}`;
+	if (lightingKey === last_llevel) return;
 
-	var alpha = 1;
-	var levels = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.8, 0.7, 0.8, 0.9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-	if (G.maps[current_map].outside && !G.maps[current_map].lux) alpha = (levels[h] * (60 - m) + levels[h + 1] * m) / 60;
-	// if(llevel) alpha=0.5;
+	// Skip the full-screen lighting pass when clearColor is opaque white (1, 1, 1, 1); map_lights have alpha 0 above 0.8.
+	// Keep it enabled when alpha < 1 (midday outdoors), because MULTIPLY uses alpha < 1 to brighten the scene.
+	const hasVisibleLighting = llevel < 1 || alpha < 1;
+	lighting.visible = hasVisibleLighting;
+	if (window.lighting_sprite) lighting_sprite.visible = hasVisibleLighting;
 
-	if (llevel == last_llevel) return;
+	const brightness = 0.55 + llevel * 0.45;
+	lighting.clearColor = [brightness, brightness, brightness, alpha];
 
-	lighting.clearColor = [0.55 + llevel * 0.45, 0.55 + llevel * 0.45, 0.55 + llevel * 0.45, alpha];
-
-	map_nights.forEach(function (l) {
-		l.alpha = min(1, max(0, 0.8 - llevel));
-	});
-
-	map_lights.forEach(function (l) {
-		l.alpha = min(1, max(0, 0.8 - llevel));
-	});
+	const nightAlpha = Math.min(1, Math.max(0, 0.8 - llevel));
+	for (const light of map_nights) light.alpha = nightAlpha;
+	for (const light of map_lights) light.alpha = nightAlpha;
 
 	if (Dev) console.log(lighting.clearColor);
 
-	last_llevel = llevel + " " + alpha;
+	last_llevel = lightingKey;
 }
 
 var warned = {};
