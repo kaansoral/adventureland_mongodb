@@ -116,6 +116,7 @@ var map_npcs = [],
 	map_doors = [],
 	map_nights = [],
 	map_lights = [],
+	map_groups = [],
 	map_animatables = {};
 var map_tiles = [],
 	map_entities = [],
@@ -440,6 +441,47 @@ function disconnect() {
 	if (character) $("title").html(title_m + " - " + character.name);
 }
 
+// Extra world-unit padding around the screen so map buildings appear before reaching the edge
+const MAP_GROUP_CULL_MARGIN = 64;
+let lastCullMapX = null;
+let lastCullMapY = null;
+let lastCullWidth = null;
+let lastCullHeight = null;
+let lastCullScale = null;
+
+function reset_map_group_cull_cache() {
+	lastCullMapX = null;
+	lastCullMapY = null;
+	lastCullWidth = null;
+	lastCullHeight = null;
+	lastCullScale = null;
+}
+
+function update_visible_map_groups() {
+	if (no_graphics || !map_groups.length || !window.map || !width || !height) return;
+
+	const mapScale = scale || 1;
+	const isUnchanged = map.x === lastCullMapX && map.y === lastCullMapY && width === lastCullWidth && height === lastCullHeight && mapScale === lastCullScale;
+	if (isUnchanged) return;
+
+	lastCullMapX = map.x;
+	lastCullMapY = map.y;
+	lastCullWidth = width;
+	lastCullHeight = height;
+	lastCullScale = mapScale;
+
+	// Hide off-screen map groups so Pixi skips sorting, transforming, drawing, and mouse checks on them
+	const viewLeft = -map.x / mapScale - MAP_GROUP_CULL_MARGIN;
+	const viewRight = (width - map.x) / mapScale + MAP_GROUP_CULL_MARGIN;
+	const viewTop = -map.y / mapScale - MAP_GROUP_CULL_MARGIN;
+	const viewBottom = (height - map.y) / mapScale + MAP_GROUP_CULL_MARGIN;
+
+	for (const group of map_groups) {
+		const isOnScreen = group.maxX >= viewLeft && group.minX <= viewRight && group.maxY >= viewTop && group.minY <= viewBottom;
+		if (group.container.visible !== isOnScreen) group.container.visible = isOnScreen;
+	}
+}
+
 function position_map() {
 	if (character) ((map.real_x = character.real_x), (map.real_y = character.real_y));
 	var x = width / 2.0 - map.real_x * scale,
@@ -465,6 +507,7 @@ function position_map() {
 		if (manual_centering) ((character.x = c_round(width / 2.0 + ch_disp_x)), (character.y = c_round(height / 2.0 + ch_disp_y)));
 		else ((character.x = c_round(character.real_x)), (character.y = c_round(character.real_y)));
 	}
+	update_visible_map_groups();
 	// if(change && character) console.log("character x,y: "+character.x+","+character.y+" map x,y: "+map.x+","+map.y+" total x,y: "+(character.x-map.x)+","+(character.y-map.y));
 }
 
@@ -6982,6 +7025,8 @@ function create_map() {
 	map_doors = [];
 	map_nights = [];
 	map_lights = [];
+	map_groups = [];
+	reset_map_group_cull_cache();
 	map_tiles = [];
 	map_entities = [];
 	map_animations = {};
@@ -7124,8 +7169,21 @@ function create_map() {
 			renderer.render(tile_containers[last_water_frame], rtextures[last_water_frame]);
 			if (!mode.destroy_tiles) tile_containers[last_water_frame].destroy();
 		}
-		if (dtile_size) ((window.dtile = new PIXI.Sprite(dtextures[1])), (dtile.x = -500), (dtile.y = -500));
-		if (wtile_name) ((window.wtile = new PIXI.Sprite(wtextures[0])), (wtile.x = -500), (wtile.y = -500), (wtile.parentGroup = sprite.displayGroup = weather_layer));
+		if (dtile_size) {
+			window.dtile = new PIXI.Sprite(dtextures[1]);
+			dtile.x = -500;
+			dtile.y = -500;
+			dtile.layerableChildren = false;
+			dtile.interactiveChildren = false;
+		}
+		if (wtile_name) {
+			window.wtile = new PIXI.Sprite(wtextures[0]);
+			wtile.x = -500;
+			wtile.y = -500;
+			wtile.parentGroup = sprite.displayGroup = weather_layer;
+			wtile.layerableChildren = false;
+			wtile.interactiveChildren = false;
+		}
 		if (0) {
 			((window.ftile = new PIXI.Sprite(textures.fog[0])), (ftile.x = 0), (ftile.y = 0), (ftile.parentGroup = sprite.displayGroup = fog_layer));
 			((window.ftile2 = new PIXI.Sprite(textures.fog[1])), (ftile2.x = -500), (ftile2.y = 0), (ftile2.parentGroup = sprite.displayGroup = fog_layer));
@@ -7146,6 +7204,8 @@ function create_map() {
 		window.tiles = new PIXI.Sprite(rtextures[0]);
 		tiles.x = GEO.min_x;
 		tiles.y = GEO.min_y;
+		tiles.layerableChildren = false;
+		tiles.interactiveChildren = false;
 		if (dtile_size) map.addChild(dtile);
 		map.addChild(tiles);
 		if (wtile_name) map.addChild(wtile);
@@ -7184,6 +7244,8 @@ function create_map() {
 					entity.id = "xmap" + p + "|" + x + "|" + y;
 					entity.parentGroup = entity.displayGroup = player_layer;
 					entity.y_disp = -parseFloat(tile[7]) || 0;
+					entity.layerableChildren = false;
+					entity.interactiveChildren = false;
 					map.addChild(entity);
 					map_animations[entity.id] = entity;
 				}
@@ -7202,6 +7264,8 @@ function create_map() {
 					entity.y = y;
 					entity.real_y = nunv(tile[4], tile[2]) + h;
 					entity.parentLayer = lighting;
+					entity.layerableChildren = false;
+					entity.interactiveChildren = false;
 					map_lights.push(entity);
 					map.addChild(entity);
 				}
@@ -7230,6 +7294,8 @@ function create_map() {
 					entity.alpha = 0.7;
 					entity.parentGroup = entity.displayGroup = player_layer;
 					entity.y_disp = -(parseFloat(tile[7]) || 0) + EPS;
+					entity.layerableChildren = false;
+					entity.interactiveChildren = false;
 					map_nights.push(entity);
 					map.addChild(entity);
 					map_animations[entity.id] = entity;
@@ -7241,15 +7307,19 @@ function create_map() {
 			if (!GEO.groups[p].length) continue;
 			var container = new PIXI.Container();
 			container.type = "group";
-			var min_y = 999999999,
-				min_x = 99999999,
-				max_y = -999999999;
+			let min_x = Infinity;
+			let min_y = Infinity;
+			let max_x = -Infinity;
+			let max_y = -Infinity;
 			for (var i = 0; i < GEO.groups[p].length; i++) {
 				var tile = GEO.groups[p][i],
 					def = GEO.tiles[tile[0]];
 				if (tile[1] < min_x) min_x = tile[1];
 				if (tile[2] < min_y) min_y = tile[2];
-				if (nunv(tile[4], tile[2]) + def[4] > max_y) max_y = nunv(tile[4], tile[2]) + def[4];
+				const tileMaxX = nunv(tile[3], tile[1]) + def[3];
+				const tileMaxY = nunv(tile[4], tile[2]) + def[4];
+				if (tileMaxX > max_x) max_x = tileMaxX;
+				if (tileMaxY > max_y) max_y = tileMaxY;
 			}
 			for (var i = 0; i < GEO.groups[p].length; i++) {
 				var tile = GEO.groups[p][i],
@@ -7269,8 +7339,12 @@ function create_map() {
 			container.real_x = min_x;
 			container.real_y = max_y;
 			container.parentGroup = container.displayGroup = player_layer;
+			// Static tile groups have no nested layers or click handlers
+			container.layerableChildren = false;
+			container.interactiveChildren = false;
 			map.addChild(container);
 			map_entities.push(container);
+			map_groups.push({ container, minX: min_x, minY: min_y, maxX: max_x, maxY: max_y });
 		}
 
 	map_info = G.maps[current_map];
