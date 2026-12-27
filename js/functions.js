@@ -5709,9 +5709,10 @@ function player_rclick_logic(element) {
 }
 
 function regather_filters(entity) {
-	var filters = [];
-	for (var p in entity) if (p.startsWith("cfilter_")) filters.push(entity[p]);
-	entity.filters = filters;
+	const filters = [];
+	for (const prop in entity) if (prop.startsWith("cfilter_")) filters.push(entity[prop]);
+	// Pixi treats an empty array as an active filter and flushes WebGL batches twice every frame
+	entity.filters = filters.length ? filters : null;
 }
 
 function rip_logic() {

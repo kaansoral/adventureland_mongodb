@@ -1375,6 +1375,8 @@ function the_game(demo) {
 
 	if (PIXI.display && PIXI.display.Stage) stage = new PIXI.display.Stage();
 	else stage = new PIXI.Container();
+	// Tell Pixi that full-screen stage filters cover the viewport instead of measuring every sprite on the map
+	if (!no_graphics && renderer?.screen) stage.filterArea = renderer.screen;
 	/* start secondary level */
 	//inner_stage=new PIXI.Container();
 
@@ -7715,6 +7717,7 @@ function on_resize() {
 	if (window.renderer) {
 		renderer.resize(width, height);
 		renderer.antialias = antialias;
+		if (!no_graphics && window.stage && renderer.screen) stage.filterArea = renderer.screen;
 		if (window.map) map.last_max_y = undefined;
 	}
 	$("#pagewrapped").css("margin-top", Math.floor((viewport_height() - $("#pagewrapped").outerHeight()) / 2) + "px");
