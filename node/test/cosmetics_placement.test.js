@@ -396,3 +396,124 @@ test("weapon and projectile glow follows level swaps, other weapons and unequipp
 	c.cosmetics_logic(sprite);
 	assert.equal(sprite.filter_wglow, null);
 });
+
+test("WebGL weapon outlines and glows use cached baked textures without per-weapon filters", () => {
+	const { c, actor } = runtime();
+	const gameSource = read("js/game.js");
+	const bakerStart = gameSource.indexOf("// Cap cached baked weapon textures");
+	const bakerEnd = gameSource.indexOf("// .cx={head:", bakerStart);
+	vm.runInContext(gameSource.slice(bakerStart, bakerEnd), c);
+
+	let outlineCreates = 0,
+		renderCalls = 0;
+	c.scale = 2;
+	c.mode_nearest = true;
+	c.mssince = () => 0;
+	c.PIXI.RENDERER_TYPE = { WEBGL: 1, CANVAS: 2 };
+	c.PIXI.SCALE_MODES = { LINEAR: 0, NEAREST: 1 };
+	c.PIXI.Container = class {
+		constructor() {
+			this.children = [];
+		}
+		addChild(child) {
+			this.children.push(child);
+		}
+		destroy() {}
+	};
+	c.PIXI.RenderTexture = {
+		create(width, height, scaleMode, resolution) {
+			return { width, height, scaleMode, resolution, baked: true };
+		},
+	};
+	c.PIXI.filters = {
+		OutlineFilter: class {
+			constructor(thickness, color) {
+				outlineCreates++;
+				this.thickness = thickness;
+				this.color = color;
+				this.resolution = 1;
+			}
+		},
+		GlowFilter: class {
+			constructor(distance, outerStrength, innerStrength, color) {
+				this.distance = distance;
+				this.outerStrength = outerStrength;
+				this.innerStrength = innerStrength;
+				this.color = color;
+				this.resolution = 1;
+			}
+		},
+	};
+	c.renderer = {
+		type: 1,
+		render() {
+			renderCalls++;
+		},
+	};
+	c.item_upgrade_glow = (item) => (item.level >= 9 ? new c.PIXI.filters.GlowFilter(14, 8, 0, 0xffffff) : undefined);
+
+	const frame0 = { width: 20, height: 20, id: "idle" };
+	const frame1 = { width: 20, height: 20, id: "swing" };
+	c.G.items.blade = { type: "weapon", skin: "blade" };
+	c.G.items.bow = { type: "weapon", wtype: "bow", skin: "bow" };
+	c.G.positions = { blade: [0], bow: [0] };
+	c.textures.itemblade = [frame0, frame0];
+	c.textures.itembow = [frame0, frame1];
+	c.new_attacks = true;
+	const origNewSprite = c.new_sprite;
+	c.new_sprite = (name, stype) => {
+		if (stype !== "item") return origNewSprite(name, stype);
+		return {
+			name,
+			skin: name,
+			stype,
+			texture: c.textures["item" + name]?.[0],
+			anchor: {
+				x: 0,
+				y: 0,
+				set(x, y) {
+					this.x = x;
+					this.y = y;
+				},
+			},
+			scale: { set() {} },
+			y: 0,
+			x: 0,
+		};
+	};
+
+	// First player with an outlined blade bakes once and keeps c.filters unset
+	const first = actor("mabw", {}, 0, 0);
+	first.slots = { mainhand: { name: "blade", level: 0 } };
+	c.cosmetics_logic(first);
+	assert.equal(first.cxc.weaponblade.filters, undefined);
+	assert.equal(first.cxc.weaponblade.texture.baked, true);
+	assert.equal(first.cxc.weaponblade.anchor.y, 23 / 26);
+	assert.equal(outlineCreates, 1);
+	assert.equal(renderCalls, 1);
+
+	// Second player with the same outlined blade reuses the cache with zero extra filter or render work
+	const second = actor("mabw", {}, 0, 0);
+	second.slots = { mainhand: { name: "blade", level: 0 } };
+	c.cosmetics_logic(second);
+	assert.equal(second.cxc.weaponblade.texture, first.cxc.weaponblade.texture);
+	assert.equal(outlineCreates, 1);
+	assert.equal(renderCalls, 1);
+
+	// Upgraded two-frame bow bakes both frames, keeps sprite.filter_wglow for projectiles, and swaps baked frames during attack
+	first.slots = { mainhand: { name: "bow", level: 10 } };
+	c.cosmetics_logic(first);
+	const bowSprite = first.cxc.weaponbow;
+	assert.equal(bowSprite.filters, undefined);
+	assert.ok(first.filter_wglow instanceof c.PIXI.filters.GlowFilter);
+	assert.equal(renderCalls, 3);
+	assert.notEqual(bowSprite.weapon_textures[0], bowSprite.weapon_textures[1]);
+	assert.equal(bowSprite.texture, bowSprite.weapon_textures[0]);
+
+	first.fx = { attack: [new Date(), 4] };
+	c.cosmetics_logic(first);
+	assert.equal(bowSprite.texture, bowSprite.weapon_textures[1]);
+	first.fx = { attack: [new Date(), 9] };
+	c.cosmetics_logic(first);
+	assert.equal(bowSprite.texture, bowSprite.weapon_textures[0]);
+});

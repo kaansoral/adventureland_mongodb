@@ -6092,6 +6092,75 @@ function effects_logic(sprite) {
 	if (sprite.c && sprite.c.mining && !sprite.fx.attack) sprite.fx.attack = [new Date(), 0];
 }
 
+// Cap cached baked weapon textures so GPU memory stays bounded without destroying textures in use
+const WEAPON_TEXTURE_CACHE_LIMIT = 256;
+const bakedWeaponTextureCache = new Map();
+
+function can_bake_weapon_textures() {
+	return Boolean(
+		!no_graphics &&
+			window.renderer &&
+			window.PIXI?.RENDERER_TYPE &&
+			renderer.type === PIXI.RENDERER_TYPE.WEBGL &&
+			typeof PIXI.RenderTexture?.create === "function",
+	);
+}
+
+function bake_filtered_weapon_texture(sourceTexture, filter, pad, bakeRes) {
+	const paddedWidth = sourceTexture.width + pad * 2;
+	const paddedHeight = sourceTexture.height + pad * 2;
+	const scaleMode = mode_nearest ? PIXI.SCALE_MODES.NEAREST : PIXI.SCALE_MODES.LINEAR;
+	const renderTexture = PIXI.RenderTexture.create(paddedWidth, paddedHeight, scaleMode, bakeRes);
+
+	const wrapper = new PIXI.Container();
+	const inner = new PIXI.Sprite(sourceTexture);
+	inner.x = pad;
+	inner.y = pad;
+	inner.filters = [filter];
+	// Keep the filter inside the padded texture bounds instead of clipping to the raw sprite
+	inner.filterArea = new PIXI.Rectangle(0, 0, paddedWidth, paddedHeight);
+	wrapper.addChild(inner);
+
+	// Match the filter's resolution to the baked texture so outline and glow thickness match screen pixels
+	const prevResolution = filter.resolution;
+	filter.resolution = bakeRes;
+	try {
+		renderer.render(wrapper, renderTexture, true);
+	} finally {
+		filter.resolution = prevResolution;
+		inner.filters = null;
+		wrapper.destroy({ children: true });
+	}
+	return renderTexture;
+}
+
+function get_baked_weapon_textures(weaponName, cacheKey, filterOrFactory, pixelMargin) {
+	if (!can_bake_weapon_textures()) return null;
+	const rawFrames = textures["item" + weaponName];
+	if (!rawFrames?.[0]?.width || !rawFrames[0].height) return null;
+
+	const bakeRes = Math.max(1, Math.round(scale || 2));
+	const fullKey = `${weaponName}|${cacheKey}|${bakeRes}|${mode_nearest ? 1 : 0}`;
+	const existing = bakedWeaponTextureCache.get(fullKey);
+	if (existing) return existing;
+	if (bakedWeaponTextureCache.size >= WEAPON_TEXTURE_CACHE_LIMIT) return null;
+
+	const filter = typeof filterOrFactory === "function" ? filterOrFactory() : filterOrFactory;
+	// Convert screen-pixel outline or glow size to logical texture padding with 2px safety room
+	const pad = Math.ceil(pixelMargin / bakeRes) + 2;
+	const frame0 = bake_filtered_weapon_texture(rawFrames[0], filter, pad, bakeRes);
+	const hasDistinctAttackFrame = rawFrames[1] && rawFrames[1] !== rawFrames[0];
+	const frame1 = hasDistinctAttackFrame ? bake_filtered_weapon_texture(rawFrames[1], filter, pad, bakeRes) : frame0;
+
+	// Keep the weapon's grip and rotation pivot at the bottom-center of the original unpadded sprite
+	const baseHeight = rawFrames[0].height;
+	const anchorY = (baseHeight + pad) / (baseHeight + pad * 2);
+	const entry = { frames: [frame0, frame1], anchorY };
+
+	bakedWeaponTextureCache.set(fullKey, entry);
+	return entry;
+}
+
 // .cx={head:"",hair:"",hat:"",body:"",face:"",upper:"", special:"",back:"",tail:"", stone:""}
 
 function cosmetics_logic(sprite) {
@@ -6285,12 +6354,29 @@ function cosmetics_logic(sprite) {
 				c.item_level = item.level || 0;
 				var glow_filter = item_upgrade_glow(item);
 				if (glow_filter) {
-					c.filters = [glow_filter];
 					if (main) sprite.filter_wglow = glow_filter;
-				} else if (wcx.scale == 0.5)
-					c.filters = [new PIXI.filters.OutlineFilter(bsize || 2, bcolor)]; // ,new PIXI.filters.PixelateFilter(2,2)
-				else if (wcx.scale == 0.75) c.filters = [new PIXI.filters.OutlineFilter(bsize || 2, bcolor)];
-				else c.filters = [new PIXI.filters.OutlineFilter(bsize || 2, bcolor)];
+					const glowDistance = glow_filter.distance ?? 24;
+					const glowKey = `glow|${glowDistance}|${glow_filter.outerStrength ?? ""}|${glow_filter.color ?? ""}`;
+					const bakedGlow = window.get_baked_weapon_textures?.(wname, glowKey, glow_filter, glowDistance);
+					if (bakedGlow) {
+						c.weapon_textures = bakedGlow.frames;
+						c.texture = bakedGlow.frames[0];
+						c.anchor.set(0.5, bakedGlow.anchorY);
+					} else {
+						c.filters = [glow_filter];
+					}
+				} else {
+					const outlineSize = bsize || 2;
+					const outlineKey = `outline|${outlineSize}|${bcolor}`;
+					const bakedOutline = window.get_baked_weapon_textures?.(wname, outlineKey, () => new PIXI.filters.OutlineFilter(outlineSize, bcolor), outlineSize);
+					if (bakedOutline) {
+						c.weapon_textures = bakedOutline.frames;
+						c.texture = bakedOutline.frames[0];
+						c.anchor.set(0.5, bakedOutline.anchorY);
+					} else {
+						c.filters = [new PIXI.filters.OutlineFilter(outlineSize, bcolor)];
+					}
+				}
 
 				// character.cxc.weaponoozingterror.filters=[new PIXI.filters.GlowFilter(10,12,0,hx("#312345",0.05))] #6A49DD #582A08
 
@@ -6568,9 +6654,10 @@ function cosmetics_logic(sprite) {
 				if (rotation > 0 || sprite.j == 2) rotation += (sprite.fx.attack[1] * Math.PI) / divider;
 				else rotation -= (sprite.fx.attack[1] * Math.PI) / divider;
 				// console.log(c.skin+sprite.fx.attack[1]);
-				if (textures["item" + c.skin][0] != textures["item" + c.skin][1]) {
-					if (sprite.fx.attack[1] > 2 && sprite.fx.attack[1] <= 8) c.texture = textures["item" + c.skin][1];
-					else c.texture = textures["item" + c.skin][0];
+				const weaponFrames = c.weapon_textures || textures["item" + c.skin];
+				if (weaponFrames[0] != weaponFrames[1]) {
+					if (sprite.fx.attack[1] > 2 && sprite.fx.attack[1] <= 8) c.texture = weaponFrames[1];
+					else c.texture = weaponFrames[0];
 				}
 				if (sprite.fx.attack[1] < 5) {
 					xx += (xx > 0 ? -1 : 1) * [1, 2, 3, 4, 6][sprite.fx.attack[1]];
