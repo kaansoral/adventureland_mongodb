@@ -294,3 +294,13 @@ test("expired channels, settled bets and inactive poker seats do not get activit
 		assert.equal(f.scene().group, "solo:Idle");
 	}
 });
+
+test("stationary broadcast cameras do not re-trigger observer.push every tick", () => {
+	const f = fixture();
+	for (let i = 0; i < 6; i++) f.add("Merchant" + i, { x: i * 20, y: 0 });
+	const observer = f.load(30000);
+	assert.equal(f.scene().kind, "town");
+	observer.push = false;
+	f.update(30250);
+	assert.equal(observer.push, false);
+});
