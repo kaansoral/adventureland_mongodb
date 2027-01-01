@@ -192,7 +192,7 @@ function update_broadcast_observer(observer, now) {
 		simple_distance(observer, { in: map, map: map, x: x, y: y }) > 200
 	) {
 		transport_observer_to(observer, map, map, x, y);
-	} else {
+	} else if (observer.x !== x || observer.y !== y) {
 		// Moving the subscription also discovers entities entering the viewport.
 		observer.push = [observer.x, observer.y];
 		observer.x = x;
